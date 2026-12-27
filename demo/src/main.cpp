@@ -341,11 +341,11 @@ protected:
     {
         fl_color(textcolor());
         std::string s;
-        if(i == 0)
+        if(i == 1)
         {
             s = std::to_string(m_sizeKB);
         }
-        else if (i == 1)
+        else if (i == 2)
         {
             s = m_owner;
         }
@@ -440,8 +440,9 @@ int main(int argc, char** argv)
     listview->callback(listview_cb);
     listview->item_tooltips(true);
 
-    listview->set_property_widths({ 82, 82 });
-    listview->set_property_order({ 1, 0 });
+    listview->set_property_widths({120, 82, 82 });
+    listview->set_property_order({1, 2, 0});
+    listview->add_property_name("File name");
     listview->add_property_name("Size (KB)");
     listview->add_property_name("Owner");
     //listview->set_display_mode(FLE_LISTVIEW_DISPLAY_TOOLBOX);

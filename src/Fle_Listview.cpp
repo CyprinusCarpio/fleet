@@ -6,7 +6,7 @@
 
 #include <algorithm>
 
-bool intersect(int ax1, int ay1, int ax2, int ay2, int bx1, int by1, int bx2, int by2)
+inline bool intersect(int ax1, int ay1, int ax2, int ay2, int bx1, int by1, int bx2, int by2)
 {
 	if (ax1 > ax2) std::swap(ax1, ax2);
 	if (ay1 > ay2) std::swap(ay1, ay2);
@@ -20,6 +20,16 @@ bool intersect(int ax1, int ay1, int ax2, int ay2, int bx1, int by1, int bx2, in
 	}
 
 	return true;
+}
+
+inline bool intersect_x(int ax1, int ax2, int bx1, int bx2)
+{
+	return intersect(ax1, 0, ax2, 1, bx1, 0, bx2, 1);
+}
+
+inline bool intersect_y(int ay1, int ay2, int by1, int by2)
+{
+	return intersect(0, ay1, 1, ay2, 0, by1, 1, by2);
 }
 
 void Fle_Listview::scr_callback(Fl_Widget* w, void* data)
@@ -54,9 +64,9 @@ m_hscrollbar(0, 0, 0, 0, 0), m_vscrollbar(0, 0, 0, 0, 0)
 	m_itemsBBoxX = 0;
 	m_itemsBBoxY = 0;
 	m_nameDisplayText = "Name";
-	m_nameHeaderMinWidth = 100;
 	m_sortedByProperty = -2;
 	m_margin = 5;
+	m_clickedOnPropertyHeader = -1;
 	m_headersColor = FL_BACKGROUND_COLOR;
 	m_hscrollbar.type(FL_HORIZONTAL);
 	m_hscrollbar.when(FL_WHEN_CHANGED);
@@ -123,6 +133,10 @@ void Fle_Listview::arrange_items()
 		case FLE_LISTVIEW_DISPLAY_DETAILS:
 			H = 20;
 			W = w() - (2 * m_margin);
+			if(m_hscrollbar.visible() && m_hscrollbar.value() > 0)
+			{
+				W += m_hscrollbar.value();
+			}
 
 			// At this point in time the scrollbar may or may not be visible
 			// need to check if it WILL be visible
@@ -306,12 +320,38 @@ void Fle_Listview::update_scrollbars()
 	}
 	else if (get_display_mode() == FLE_LISTVIEW_DISPLAY_DETAILS)
 	{
-		m_hscrollbar.hide();
+		bool hscrollbarVisible = false;
+		int propertiesWidthSum = 0;
+		std::vector<int> propertyWidths = get_property_order();
+
+		for(int& i : propertyWidths)
+		{
+			propertiesWidthSum += get_property_header_width(i);
+		}
+
+		if(propertiesWidthSum > w() || m_hscrollbar.value() != 0)
+		{
+			m_hscrollbar.show();
+			m_hscrollbar.resize(x() + Fl::box_dx(box()), y() + h() - Fl::scrollbar_size() - Fl::box_dy(box()), w() - Fl::box_dw(box()), Fl::scrollbar_size());
+			hscrollbarVisible = true;
+		}
+		else
+		{
+			m_hscrollbar.hide();
+			hscrollbarVisible = false;
+		}
+
 		if (m_itemsBBoxY > h() - m_headersHeight + m_vscrollbar.value() || m_vscrollbar.value() != 0)
 		{
 			m_vscrollbar.show();
-			m_vscrollbar.resize(x() + w() - Fl::scrollbar_size() - Fl::box_dx(box()), y() + Fl::box_dy(box()) + m_headersHeight, Fl::scrollbar_size(), h() - Fl::box_dh(box()) - m_headersHeight);
-			m_vscrollbar.value(m_vscrollbar.value(), h() - m_headersHeight, 0, m_itemsBBoxY - m_headersHeight + (2 * m_margin));
+			m_vscrollbar.resize(x() + w() - Fl::scrollbar_size() - Fl::box_dx(box()), y() + Fl::box_dy(box()) + m_headersHeight, Fl::scrollbar_size(), h() - Fl::box_dh(box()) - m_headersHeight - (hscrollbarVisible ? Fl::scrollbar_size() : 0));
+			m_vscrollbar.value(m_vscrollbar.value(), h() - m_headersHeight - (hscrollbarVisible ? Fl::scrollbar_size() : 0), 0, 2 * m_margin + m_itemsBBoxY - m_headersHeight);
+			
+			if(hscrollbarVisible)
+			{
+				m_hscrollbar.size(Fl::box_dx(box()) * -2 + w() - Fl::scrollbar_size(), Fl::scrollbar_size());
+				m_hscrollbar.value(m_hscrollbar.value(), + w() - (m_vscrollbar.visible() ? Fl::scrollbar_size() : 0), 0, propertiesWidthSum);
+			}
 		}
 		else
 			m_vscrollbar.hide();
@@ -323,7 +363,7 @@ void Fle_Listview::update_scrollbars()
 		{
 			m_vscrollbar.show();
 			m_vscrollbar.resize(x() + w() - Fl::scrollbar_size() - Fl::box_dx(box()), y() + Fl::box_dy(box()), Fl::scrollbar_size(), h() - Fl::box_dh(box()));
-			m_vscrollbar.value(m_vscrollbar.value(), h(), 0, m_itemsBBoxY + (2 * m_margin));
+			m_vscrollbar.value(m_vscrollbar.value(), h(), 0, m_itemsBBoxY + Fl::box_dh(box()));
 		}
 		else
 			m_vscrollbar.hide();
@@ -360,6 +400,23 @@ void Fle_Listview::recalc_item_column_width()
 		if (m_columnWidth > 200) m_columnWidth = 200;
 		break;
 	}
+}
+
+bool Fle_Listview::is_item_visible(int index)
+{
+	Fle_Listview_Item* item = get_item(index);
+
+	if(item == nullptr) return false;
+
+    if(m_displayMode == FLE_LISTVIEW_DISPLAY_ICONS || m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS ||
+	   m_displayMode == FLE_LISTVIEW_DISPLAY_SMALL_ICONS)
+	{
+		return intersect_y(item->y(), item->y() + item->h(), y(), y() + h());
+	}
+	else if(m_displayMode == FLE_LISTVIEW_DISPLAY_LIST)
+		return intersect_x(item->x(), item->x() + item->w(), x(), x() + w());
+
+	return false;
 }
 
 void Fle_Listview::set_focused(Fle_Listview_Item* item, bool focused)
@@ -496,11 +553,6 @@ void Fle_Listview::set_property_widths(std::vector<int> widths)
 	m_propertyHeaderWidths = std::move(widths);
 }
 
-void Fle_Listview::set_name_min_width(int width)
-{
-	m_nameHeaderMinWidth = width;
-}
-
 int Fle_Listview::get_property_header_width(int property) const
 {
 	return m_propertyHeaderWidths[property];
@@ -522,11 +574,6 @@ int Fle_Listview::get_margin() const
 int Fle_Listview::get_item_column_width() const
 {
 	return m_columnWidth;
-}
-
-void Fle_Listview::set_name_text(std::string t)
-{
-	m_nameDisplayText = std::move(t);
 }
 
 bool Fle_Listview::single_selection() const
@@ -623,42 +670,41 @@ void Fle_Listview::draw()
 	{
 		// Draw header
 		int prevWidth = 0;
-		int bdw = Fl::box_dw(box());
-
-		int scrollbar = 0;
 		// At this point in time the scrollbar may or may not be visible
 		// need to check if it WILL be visible
-		if (m_items.size() * 20 >= y() + h()) scrollbar = Fl::scrollbar_size();
 
 		fl_font(labelfont(), labelsize());
+		int horScroll = m_hscrollbar.value();
 
 		for (int i = 0; i < m_propertyOrder.size(); i++)
 		{
 			int prop = m_propertyOrder[i];
-			int propWidth = m_propertyHeaderWidths[prop];
+			int	propWidth = get_property_header_width(prop);
 
-			fl_draw_box(FL_UP_BOX, x() + w() - prevWidth - propWidth - scrollbar - bdw, y(), propWidth + (i == 0 ? bdw + scrollbar: 0), m_headersHeight, m_headersColor);
-			fl_color(labelcolor());
-			fl_draw(m_propertyDisplayNames[prop].c_str(), x() + w() - prevWidth - propWidth - scrollbar - bdw + 4, y(), propWidth, m_headersHeight, FL_ALIGN_LEFT);
-
-			if (m_sortedByProperty == prop)
+			int W = propWidth;
+			if(i == m_propertyOrder.size() - 1)
 			{
-				int X = x() + w() - prevWidth - bdw - 18;
-				if (i != 0) X -= scrollbar;
-
-				fl_draw(get_sort_direction() == 1 ? "@-38UpArrow" : "@-32DnArrow", X, y(), w() - prevWidth, m_headersHeight, FL_ALIGN_LEFT, nullptr, 1);
+				W = w() - prevWidth;
+				if(m_hscrollbar.visible())
+					W += m_hscrollbar.value();
 			}
+			else if(i == 0)
+				W += m_margin;
 
+			fl_draw_box(m_clickedOnPropertyHeader == prop ? FL_DOWN_BOX : FL_UP_BOX, x() + prevWidth - horScroll, y(), W, m_headersHeight, m_headersColor);
+			fl_color(labelcolor());
+			fl_draw(m_propertyDisplayNames[prop].c_str(), x() + prevWidth + 4 - horScroll, y(), W, m_headersHeight, FL_ALIGN_LEFT);
+			
+			if (m_sortedByProperty == prop && W > 20)
+			{
+				fl_draw(get_sort_direction() == 1 ? "⮝" : "⮟", x()  + prevWidth - horScroll - 4, y(), W, m_headersHeight, FL_ALIGN_RIGHT);
+			}
+			
 			prevWidth += propWidth;
-		}
-
-		fl_draw_box(FL_UP_BOX, x(), y(), w() - prevWidth - scrollbar - bdw, m_headersHeight, m_headersColor);
-		fl_color(labelcolor());
-		fl_draw(m_nameDisplayText.c_str(), x() + 4, y(), w() - prevWidth, m_headersHeight, FL_ALIGN_LEFT);
-
-		if (m_sortedByProperty == -1)
-		{
-			fl_draw(get_sort_direction() == 1 ? "@-38UpArrow" : "@-32DnArrow", x() + w() - prevWidth - scrollbar - bdw - 18, y(), w() - prevWidth, m_headersHeight, FL_ALIGN_LEFT, nullptr, 1);
+			if(i == 0)
+			{
+				prevWidth += m_margin;
+			}
 		}
 
 		fl_push_clip(x(), y() + m_headersHeight, w(), h() - m_headersHeight);
@@ -670,9 +716,8 @@ void Fle_Listview::draw()
 
 	
 	// Draw all items
-	fl_font(labelfont(), labelsize());
 	for (int i = 0; i < m_items.size(); i++)
-		if(intersect(x(), y(), x() + w(), y() + h(), m_items[i]->x(), m_items[i]->y(), m_items[i]->x() + m_items[i]->w(), m_items[i]->y() + m_items[i]->h()))
+		if(is_item_visible(i))
 			m_items[i]->draw_item(i);
 
 
@@ -694,16 +739,41 @@ void Fle_Listview::draw()
 	{
 		Fle_Listview_Item *item = m_items[m_focusedItem];
 		Fl_Color c = item->is_selected() ? FL_SELECTION_COLOR : color();
-		int textX, textY, textW, textH;
-		item->get_text_xywh(textX, textY, textW, textH);
-
-		draw_focus(FL_FLAT_BOX, textX, textY, textW, textH, c);
+		int X, Y, W, H;
+		if(m_displayMode == FLE_LISTVIEW_DISPLAY_ICONS)
+		{
+			item->get_text_xywh(X, Y, W, H);
+		}
+		else if(m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS)
+		{
+			X = x() + Fl::box_dx(box());
+			Y = item->y();
+			W = Fl::box_dx(box()) * -2 + w();
+			if(m_vscrollbar.visible())
+				W -= Fl::scrollbar_size();
+				
+			H = 20;
+		}
+		else
+		{
+			X = item->x();
+			Y = item->y();
+			W = item->w();
+			H = item->h();
+		}
+		draw_focus(FL_FLAT_BOX, X, Y, W, H, c);
 	}
 
 	fl_pop_clip();
 
 	// Draw scrollbars
 	draw_children();
+
+	// If both scrollbars visible, draw a box where they meet
+	if(m_hscrollbar.visible() && m_vscrollbar.visible())
+	{
+		fl_draw_box(FL_FLAT_BOX, m_hscrollbar.x() + m_hscrollbar.w(), m_vscrollbar.y() + m_vscrollbar.h(), Fl::scrollbar_size(), Fl::scrollbar_size(), FL_BACKGROUND_COLOR);
+	}
 }
 
 void Fle_Listview::add_item(Fle_Listview_Item* item)
@@ -914,9 +984,12 @@ Fle_Listview_Item* Fle_Listview::get_item_at(int X, int Y) const
 
 	for (Fle_Listview_Item* item : m_items)
 	{
-		if(X >= item->x() && X < item->x() + item->w() && Y >= item->y() && Y < item->y() + item->h())
+		if(Y >= item->y() && Y < item->y() + item->h())
 		{
-			return item;
+			if(m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS)
+				return item;
+			if(X >= item->x() && X < item->x() + item->w())
+				return item;
 		}
 	}
 
@@ -1015,19 +1088,22 @@ int Fle_Listview::handle(int e)
 
 	int ret = Fl_Group::handle(e);
 
+	if(ret != 0) return ret;
+
 	static int dragX, dragY;
 	static int resizingHeaderProperty = -2;
 	static int lastGridX, lastGridY;
 	static bool itemDrag = false;
 	static Fle_Listview_Item* lastAtItem = nullptr;
+	Fle_Listview_Item* atItem = nullptr;
 
 	int ex = Fl::event_x();
 	int ey = Fl::event_y();
 	int gridX, gridY;
-	Fle_Listview_Item* atItem = get_item_at(ex, ey);
 	
 	if(item_tooltips() && lastAtItem != atItem)
 	{
+		atItem = get_item_at(ex, ey);
 		Fl_Tooltip::enter(nullptr);
 		if(atItem)
 		{
@@ -1056,6 +1132,7 @@ int Fle_Listview::handle(int e)
 	}
 	if (e == FL_PUSH)
 	{
+		atItem = get_item_at(ex, ey);
 		if(Fl::focus() != this)
 		{
 			Fl::focus(this);
@@ -1078,25 +1155,27 @@ int Fle_Listview::handle(int e)
 
 		// Resize header bars by dragging
 		resizingHeaderProperty = -2;
-		if (ex > x() && ex < x() + w() && ey > y() && ey <= y() + m_headersHeight)
+		if (m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS && ex > x() && ex < x() + w() && ey > y() && ey <= y() + m_headersHeight)
 		{
-			int prevWidth = 0;
-			int bdw = Fl::box_dw(box());
-
-			int scrollbar = 0;
-
-			if (m_vscrollbar.visible()) scrollbar = Fl::scrollbar_size();
+			int prevWidth = m_margin;
+			int hscrollval = m_hscrollbar.visible() ? m_hscrollbar.value() : 0;
 
 			for (int i = 0; i < m_propertyOrder.size(); i++)
 			{
 				int prop = m_propertyOrder[i];
-				int propWidth = m_propertyHeaderWidths[prop];
+				int propWidth = get_property_header_width(prop);
 
-				if (Fl::event_inside(x() + w() - prevWidth - propWidth - scrollbar - bdw - 4, y(), 6, m_headersHeight))
+				if (i != m_propertyOrder.size() - 1 && Fl::event_inside(x() + prevWidth + propWidth - 4 - hscrollval, y(), 6, m_headersHeight))
 				{
 					resizingHeaderProperty = prop;
 					window()->cursor(FL_CURSOR_WE);
 					break;
+				}
+				else if(Fl::event_inside(x() + prevWidth, y(), propWidth, m_headersHeight))
+				{
+					m_clickedOnPropertyHeader = prop;
+					listview_redraw();
+					return 1;
 				}
 
 				prevWidth += propWidth;
@@ -1166,33 +1245,18 @@ int Fle_Listview::handle(int e)
 		{
 			// Resize property header
 			int diff = dragX - ex;
-
-			int newval = m_propertyHeaderWidths[resizingHeaderProperty] + diff;
-
-			int nameHeaderWidth = w();
-			nameHeaderWidth -= newval;
-
-			for (int i = 0; i < m_propertyOrder.size(); i++)
+			if(diff != 0 && m_propertyHeaderWidths[resizingHeaderProperty] - diff >= m_propertyHeaderMinWidths[resizingHeaderProperty])
 			{
-				if (m_propertyOrder[i] != resizingHeaderProperty)
-				{
-					nameHeaderWidth -= m_propertyHeaderWidths[m_propertyOrder[i]];
-				}
-			}
-
-			if(nameHeaderWidth >= m_nameHeaderMinWidth && newval > m_propertyHeaderMinWidths[resizingHeaderProperty])
-			{
-				m_propertyHeaderWidths[resizingHeaderProperty] += diff;
-
+				m_propertyHeaderWidths[resizingHeaderProperty] -= diff;
 				dragX = ex;
 				dragY = ey;
-
 				recalc_item_column_width();
+				update_scrollbars();
 				listview_redraw();
-
 				return 1;
 			}
 		}
+
 		if (ey > y() + h())
 		{
 			scrollTo = m_vscrollbar.value() + 3;
@@ -1263,19 +1327,28 @@ int Fle_Listview::handle(int e)
 		{
 			if (ex > x() && ex < x() + w() && ey > y() && ey <= y() + m_headersHeight)
 			{
-				int prevWidth = 0;
-				int bdw = Fl::box_dw(box());
+				if(m_clickedOnPropertyHeader != -1)
+				{
+					m_clickedOnPropertyHeader = -1;
+					listview_redraw();
+				}
 
-				int scrollbar = 0;
-
-				if (m_vscrollbar.visible()) scrollbar = Fl::scrollbar_size();
+				int prevWidth = m_margin;
+				int hscroll = 0;
+				if(m_hscrollbar.visible())
+					hscroll = m_hscrollbar.value();
 
 				for (int i = 0; i < m_propertyOrder.size(); i++)
 				{
 					int prop = m_propertyOrder[i];
 					int propWidth = m_propertyHeaderWidths[prop];
 
-					if (Fl::event_inside(x() + w() - prevWidth - propWidth - scrollbar - bdw, y(), propWidth + (i == 0 ? bdw + scrollbar : 0), m_headersHeight))
+					if(i == m_propertyOrder.size() - 1)
+					{
+						propWidth = w() - prevWidth;
+					}
+
+					if (Fl::event_inside(x() + prevWidth - hscroll, y(), propWidth, m_headersHeight))
 					{
 						// Clicked on a property
 						if (m_sortedByProperty == prop)

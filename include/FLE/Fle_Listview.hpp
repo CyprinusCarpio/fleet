@@ -154,11 +154,11 @@ class Fle_Listview : public Fl_Group
 	int m_focusedItem; //< Index of the focused item
 	int m_lastSelectedItem; //< Index of the last selected item
 	int m_sortedByProperty; //< Index of the sorted property
-	int m_nameHeaderMinWidth; //< Minimum width of the name header
 	int m_margin; //< Top, bottom, left and right margin
 	int m_itemsBBoxX; //< X coordinate of the items bounding box
 	int m_itemsBBoxY; //< Y coordinate of the items bounding box
 	int m_columnWidth; //< Width of a single column of items
+	int m_clickedOnPropertyHeader; //< Property which header was clicked
 
 	Fle_Listview_Item* m_callbackItem; //< Item involved in a callback
 
@@ -202,6 +202,8 @@ protected:
 	void update_scrollbars();
 	/// Recalculates internal item column width
 	virtual void recalc_item_column_width();
+	/// Checks whether the item is inside the viewport
+	virtual bool is_item_visible(int index);
 
 	/// Virtual method to draw the background
 	virtual void draw_background();
@@ -352,6 +354,8 @@ public:
 	/// \param name Name of the property
 	void add_property_name(std::string name);
 	/// Set property order
+	/// The value of 0 corresponds to the item name, so it's possible to display
+	/// other properties before the name.
 	///
 	/// \param order Property order
 	void set_property_order(std::vector<int> order);
@@ -363,10 +367,6 @@ public:
 	///
 	/// \param widths Property widths
 	void set_property_widths(std::vector<int> widths);
-	/// Set minimal width of name property
-	///
-	/// \param width Minimal width
-	void set_name_min_width(int width);
 	/// Get width of specified property
 	///
 	/// \param property Property index
@@ -385,12 +385,8 @@ public:
 	/// \return Item column width
 	int  get_item_column_width() const;
 
-	/// Set name display text
-	///
-	/// \param t Text
-	void set_name_text(std::string t);
-
 	/// Sort items in ascending or descending order by given property
+	/// Property 0 is the name of the item.
 	///
 	/// \param ascending True for ascending order, false for descending order
 	/// \param property Property

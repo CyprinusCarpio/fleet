@@ -270,15 +270,63 @@ void Fle_Listview_Item::set_display_mode(Fle_Listview_Display_Mode mode)
 void Fle_Listview_Item::draw_item(int index)
 {
 	int detailsMode = m_listview->get_details_mode();
-	int textX, textY, textW, textH;
 
+	// Drawing an item in the Details mode is most complicated
+	// so we do it first
+	if (m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS)
+	{
+		int listviewX = m_listview->x();
+		int listviewW = m_listview->w();
+
+		if(m_selected)
+		{
+			fl_color(FL_SELECTION_COLOR);
+			fl_rectf(listviewX, y(), listviewX + listviewW, h());
+		}
+		else if (m_bgcolor != 0xFFFFFFFF)
+		{
+			fl_color(m_bgcolor);
+			fl_rectf(listviewX, y(), listviewX + listviewW, h());
+		}
+		else if (detailsMode == 2 && index % 2 == 1)
+		{
+			fl_color(fl_color_average(m_listview->color(), FL_BACKGROUND_COLOR, 0.50f));
+			fl_rectf(listviewX, y(), listviewX + listviewW, h());
+		}
+		if(detailsMode == 1 && index != m_listview->get_item_count() - 1)
+		{
+			fl_color(FL_INACTIVE_COLOR);
+			fl_line(listviewX, y() + 19, listviewX + listviewW, y() + 19);
+		}
+		const std::vector<int>& props = m_listview->get_property_order();
+		int prevWidth = 0;
+		for (std::vector<int>::const_iterator it = props.begin(); it != props.end(); it++)
+		{
+			int i = *it;
+			int width = m_listview->get_property_header_width(i);
+			
+			if(it == std::prev(props.end()))
+				width = 10000;
+	
+			if(i == 0)
+			{
+				m_smallIcon->draw(x() + prevWidth, y() + 2);
+				Fl_Align align = FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_CLIP;
+				fl_color(textcolor());
+				fl_draw(get_name().c_str(),  x() + prevWidth + 18, y(), width - 20, h(), align);
+			}
+			else
+				draw_property(i, x() + prevWidth, y(), width, h());
+	
+			prevWidth += width;
+		}
+
+		return;
+	}
+	
+	int textX, textY, textW, textH;
 	get_text_xywh(textX, textY, textW, textH);
 
-	if (m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS && detailsMode == 2 && index % 2 == 1)
-	{
-		fl_color(fl_color_average(m_listview->color(), FL_BACKGROUND_COLOR, 0.50f));
-		fl_rectf(x(), y(), w(), h());
-	}
 	if (m_displayMode == FLE_LISTVIEW_DISPLAY_ICONS)
 	{
 		textX -= 2;
@@ -295,13 +343,23 @@ void Fle_Listview_Item::draw_item(int index)
 		else
 		{
 			fl_color(FL_SELECTION_COLOR);
-			fl_rectf(textX,	textY, textW, textH);
+			if(m_displayMode == FLE_LISTVIEW_DISPLAY_ICONS)
+			{
+				fl_rectf(textX,	textY, textW, textH);
+			}
+			else
+				fl_rectf(x(), y(), w(), h());
 		}
 	}
 	else if (m_bgcolor != 0xFFFFFFFF)
 	{
 		fl_color(m_bgcolor);
-		fl_rectf(textX, textY, textW, textH);
+		if(m_displayMode == FLE_LISTVIEW_DISPLAY_ICONS)
+		{
+			fl_rectf(textX,	textY, textW, textH);
+		}
+		else
+			fl_rectf(x(), y(), w(), h());
 	}
 
 	// Draw icon
@@ -313,7 +371,7 @@ void Fle_Listview_Item::draw_item(int index)
 	{
 		m_bigIcon->draw(x(), y());
 	}
-	else
+	else if(m_displayMode == FLE_LISTVIEW_DISPLAY_LIST || m_displayMode == FLE_LISTVIEW_DISPLAY_SMALL_ICONS)
 	{
 		m_smallIcon->draw(x(), y() + 2);
 	}
@@ -326,7 +384,7 @@ void Fle_Listview_Item::draw_item(int index)
 
 		fl_draw(m_displayName.c_str(), textX, textY, textW, textH, align);
 	}
-	else if(m_displayMode != FLE_LISTVIEW_DISPLAY_TOOLBOX)
+	else if(m_displayMode == FLE_LISTVIEW_DISPLAY_LIST || m_displayMode == FLE_LISTVIEW_DISPLAY_SMALL_ICONS)
 	{
 		Fl_Align align = FL_ALIGN_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_CLIP;
 
@@ -338,34 +396,11 @@ void Fle_Listview_Item::draw_item(int index)
 
 		fl_draw(m_displayName.c_str(), textX, textY, textW, textH, align);
 	}
-
-	if (m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS)
+	else if(m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS)
 	{
-		if(detailsMode == 1 && index != m_listview->get_item_count() - 1)
-		{
-			fl_color(FL_INACTIVE_COLOR);
-			fl_line(x() + 2, y() + 19, x() + w() - 4, y() + 19);
-		}
-
-		const std::vector<int>& props = m_listview->get_property_order();
-
-		int prevWidth = 0;
-
-		for (int i : props)
-		{
-			int width = m_listview->get_property_header_width(i);
-
-			if (detailsMode == 1)
-			{
-				fl_color(FL_INACTIVE_COLOR);
-				fl_line(x() + w() - width - prevWidth, y(), x() + w() - width - prevWidth, y() + h() - 1);
-			}
-
-			draw_property(i, x() + w() - prevWidth - width + 4, y(), width, h());
-
-			prevWidth += width;
-		}
+		
 	}
+
 }
 
 bool Fle_Listview_Item::is_inside_drag_area(int X, int Y)
@@ -410,12 +445,6 @@ void Fle_Listview_Item::get_text_xywh(int& X, int& Y, int& W, int& H)
 	{
 		X += 16;
 		W -= 16;
-
-		if (m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS && m_listview->get_details_mode() == 1)
-		{
-			Y += 1;
-			H -= 3;
-		}
 	}
 }
 
