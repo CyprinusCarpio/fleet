@@ -40,12 +40,14 @@ void Fle_Listview::scr_callback(Fl_Widget* w, void* data)
 	// Update only if currently scrolled past max
 	if (horizontal)
 	{
-		if (lv->m_hscrollbar.value() > lv->m_itemsBBoxX - lv->w())
+		int maxScroll = std::max(0, lv->m_itemsBBoxX + (2 * lv->m_margin) - lv->w());
+		if (lv->m_hscrollbar.value() > maxScroll)
 			lv->update_scrollbars();
 	}
 	else
 	{
-		if(lv->m_vscrollbar.value() > lv->m_itemsBBoxY - lv->h())
+		int maxScroll = std::max(0, lv->m_itemsBBoxY + (2 * lv->m_margin) - lv->h());
+		if (lv->m_vscrollbar.value() > maxScroll)
 			lv->update_scrollbars();
 	}
 
@@ -63,11 +65,19 @@ m_hscrollbar(0, 0, 0, 0, 0), m_vscrollbar(0, 0, 0, 0, 0)
 	m_lastSelectedItem = -1;
 	m_itemsBBoxX = 0;
 	m_itemsBBoxY = 0;
-	m_nameDisplayText = "Name";
 	m_sortedByProperty = -2;
 	m_margin = 5;
 	m_clickedOnPropertyHeader = -1;
 	m_headersColor = FL_BACKGROUND_COLOR;
+	m_callbackItem = nullptr;
+	m_columnWidth = 0;
+	m_dragX = 0;
+	m_dragY = 0;
+	m_resizingHeaderProperty = -2;
+	m_lastGridX = -1;
+	m_lastGridY = -1;
+	m_itemDrag = false;
+	m_lastAtItem = nullptr;
 	m_hscrollbar.type(FL_HORIZONTAL);
 	m_hscrollbar.when(FL_WHEN_CHANGED);
 	m_vscrollbar.when(FL_WHEN_CHANGED);
@@ -115,7 +125,7 @@ void Fle_Listview::arrange_items()
 		case FLE_LISTVIEW_DISPLAY_ICONS:
 			W = 76;
 			H = 76;
-			if (X + W > w() - Fl::scrollbar_size() - (2 * m_margin))
+			if (X > 0 && X + W > w() - Fl::scrollbar_size() - (2 * m_margin))
 			{
 				X = 0;
 				Y += 76;
@@ -124,7 +134,7 @@ void Fle_Listview::arrange_items()
 		case FLE_LISTVIEW_DISPLAY_SMALL_ICONS:
 			H = 20;
 			W = widest;
-			if (X + W > w() - Fl::scrollbar_size() - (2 * m_margin))
+			if (X > 0 && X + W > w() - Fl::scrollbar_size() - (2 * m_margin))
 			{
 				X = 0;
 				Y += 20;
@@ -133,19 +143,15 @@ void Fle_Listview::arrange_items()
 		case FLE_LISTVIEW_DISPLAY_DETAILS:
 			H = 20;
 			W = w() - (2 * m_margin);
-			if(m_hscrollbar.visible() && m_hscrollbar.value() > 0)
-			{
-				W += m_hscrollbar.value();
-			}
 
 			// At this point in time the scrollbar may or may not be visible
 			// need to check if it WILL be visible
-			if (m_items.size() * 20 >= h()) W -= Fl::scrollbar_size();
+			if (m_items.size() * 20 > h() - m_headersHeight) W -= Fl::scrollbar_size();
 			break;
 		case FLE_LISTVIEW_DISPLAY_LIST:
 			W = widest;
 			H = 20;
-			if (Y + H > h() - Fl::scrollbar_size() - (2 * m_margin))
+			if (Y > 0 && Y + H > h() - Fl::scrollbar_size() - (2 * m_margin))
 			{
 				X += widest;
 				Y -= columnSum;
@@ -156,7 +162,7 @@ void Fle_Listview::arrange_items()
 		case FLE_LISTVIEW_DISPLAY_TOOLBOX:
 			W = 32;
 			H = 32;
-			if (X + W > w() - Fl::scrollbar_size() - (2 * m_margin))
+			if (X > 0 && X + W > w() - Fl::scrollbar_size() - (2 * m_margin))
 			{
 				X = 0;
 				Y += 32;
@@ -196,9 +202,15 @@ void Fle_Listview::arrange_items()
 
 void Fle_Listview::keyboard_select(int key)
 {	
-	if(m_items.size() <= 1) return;
+	if (m_items.empty()) return;
 
-	if (m_focusedItem == -1) m_focusedItem = 0;
+	if (m_focusedItem == -1)
+	{
+		set_focused(0);
+		return;
+	}
+
+	if (m_focusedItem < 0 || m_focusedItem >= (int)m_items.size()) return;
 
 	int itemToFocus = -1;
 	int itemWidth = m_items[m_focusedItem]->w();
@@ -207,9 +219,9 @@ void Fle_Listview::keyboard_select(int key)
 	{
 	case FLE_LISTVIEW_DISPLAY_LIST:
 		if (key == FL_Right)
-			itemToFocus = m_focusedItem + (int)((h() - (2 * m_margin) - Fl::scrollbar_size()) / 20);
+			itemToFocus = m_focusedItem + std::max(1, (int)((h() - (2 * m_margin) - Fl::scrollbar_size()) / 20));
 		if (key == FL_Left)
-			itemToFocus = m_focusedItem - (int)((h() - (2 * m_margin) - Fl::scrollbar_size()) / 20);
+			itemToFocus = m_focusedItem - std::max(1, (int)((h() - (2 * m_margin) - Fl::scrollbar_size()) / 20));
 	case FLE_LISTVIEW_DISPLAY_DETAILS:
 		if (key == FL_Down)
 			itemToFocus = m_focusedItem + 1;
@@ -219,19 +231,20 @@ void Fle_Listview::keyboard_select(int key)
 	case FLE_LISTVIEW_DISPLAY_TOOLBOX:
 	case FLE_LISTVIEW_DISPLAY_ICONS:
 	case FLE_LISTVIEW_DISPLAY_SMALL_ICONS:
+		if (itemWidth <= 0) return;
 		if (key == FL_Right)
 			itemToFocus = m_focusedItem + 1;
 		if (key == FL_Left)
 			itemToFocus = m_focusedItem - 1;
 		if (key == FL_Down)
-			itemToFocus = m_focusedItem + (int)((w() - (2 * m_margin) - Fl::scrollbar_size()) / itemWidth);
+			itemToFocus = m_focusedItem + std::max(1, (int)((w() - (2 * m_margin) - Fl::scrollbar_size()) / itemWidth));
 		if (key == FL_Up)
-			itemToFocus = m_focusedItem - (int)((w() - (2 * m_margin) - Fl::scrollbar_size()) / itemWidth);
+			itemToFocus = m_focusedItem - std::max(1, (int)((w() - (2 * m_margin) - Fl::scrollbar_size()) / itemWidth));
 		break;
 	}
 
 	if (itemToFocus < 0) return;
-	if (itemToFocus > m_items.size() - 1) return;
+	if (itemToFocus > (int)m_items.size() - 1) return;
 
 	set_focused(itemToFocus);
 }
@@ -248,7 +261,7 @@ void Fle_Listview::get_grid_xy_at(int X, int Y, int& gridX, int& gridY)
 
 	if (mode == FLE_LISTVIEW_DISPLAY_DETAILS)
 	{
-		gridY = (Y - y() - m_margin + scrY) / 20;
+		gridY = (Y - y() - m_margin - m_headersHeight + scrY) / 20;
 	}
 	else if (mode == FLE_LISTVIEW_DISPLAY_ICONS)
 	{
@@ -262,117 +275,172 @@ void Fle_Listview::get_grid_xy_at(int X, int Y, int& gridX, int& gridY)
 	}
 	else
 	{
-		gridX = (X - x() - m_margin + scrX) / get_item(0)->w();
+		int columnWidth = get_item_column_width();
+		if (columnWidth <= 0 && !m_items.empty())
+			columnWidth = get_item(0)->w();
+		if (columnWidth <= 0)
+			columnWidth = 1;
+		gridX = (X - x() - m_margin + scrX) / columnWidth;
 		gridY = (Y - y() - m_margin + scrY) / 20;
 	}
 }
 
 void Fle_Listview::drag_select(int x1, int y1, int x2, int y2)
 {
-	if(!Fl::event_ctrl())
-		m_selected.clear();
+	bool ctrl = Fl::event_ctrl();
+	std::vector<int> dragged;
 
-	for (int i = 0; i < m_items.size(); i++)
+	for (int i = 0; i < (int)m_items.size(); i++)
 	{
 		Fle_Listview_Item* item = get_item(i);
 
 		if(intersect(x1, y1, x2, y2, item->x(), item->y(), item->x() + item->w(), item->y() + item->h()))
 		{
-			if (item->is_selected())
-			{
-				m_selected.push_back(i);
-				
-				// reselect callback
-				if (when() & FL_WHEN_CHANGED)
-					do_callback_for_item(item, FLE_LISTVIEW_REASON_RESELECTED);
-			}
-			else
+			dragged.push_back(i);
+
+			if (!item->is_selected())
 			{
 				item->set_selected(true);
-				m_selected.push_back(i);
-
 				if (when() & FL_WHEN_CHANGED)
 					do_callback_for_item(item, FLE_LISTVIEW_REASON_SELECTED);
 			}
 		}
-		else if (item->is_selected() && !Fl::event_ctrl())
+		else if (item->is_selected() && !ctrl)
 		{
 			item->set_selected(false);
 			if (when() & FL_WHEN_CHANGED)
 				do_callback_for_item(item, FLE_LISTVIEW_REASON_DESELECTED);
 		}
 	}
+
+	if (ctrl)
+	{
+		for (int index : dragged)
+		{
+			if (std::find(m_selected.begin(), m_selected.end(), index) == m_selected.end())
+				m_selected.push_back(index);
+		}
+		std::sort(m_selected.begin(), m_selected.end());
+	}
+	else
+	{
+		m_selected = dragged;
+	}
 }
 
 void Fle_Listview::update_scrollbars()
 {
+	const int scrollSize = Fl::scrollbar_size();
+	auto setScroll = [](Fl_Scrollbar& sb, int pos, int window, int total)
+	{
+		if (window < 1) window = 1;
+		if (total < window) total = window;
+		int maxPos = total - window;
+		if (pos < 0) pos = 0;
+		if (pos > maxPos) pos = maxPos;
+		sb.value(pos, window, 0, total);
+	};
+
 	if (get_display_mode() == FLE_LISTVIEW_DISPLAY_LIST)
 	{
 		m_vscrollbar.hide();
-		if (m_itemsBBoxX + m_hscrollbar.value() > w() || m_hscrollbar.value() != 0)
+		m_vscrollbar.value(0);
+
+		int totalWidth = m_itemsBBoxX + (2 * m_margin);
+		if (totalWidth > w())
 		{
 			m_hscrollbar.show();
-			m_hscrollbar.resize(x() + Fl::box_dx(box()), y() + h() - Fl::scrollbar_size() - Fl::box_dy(box()), w() - Fl::box_dw(box()), Fl::scrollbar_size());
-			m_hscrollbar.value(m_hscrollbar.value(), w(), 0, m_itemsBBoxX + (2 * m_margin));
+			m_hscrollbar.resize(x() + Fl::box_dx(box()), y() + h() - scrollSize - Fl::box_dy(box()), w() - Fl::box_dw(box()), scrollSize);
+			setScroll(m_hscrollbar, (int)m_hscrollbar.value(), w(), totalWidth);
 		}
 		else
+		{
 			m_hscrollbar.hide();
+			m_hscrollbar.value(0);
+		}
 	}
 	else if (get_display_mode() == FLE_LISTVIEW_DISPLAY_DETAILS)
 	{
-		bool hscrollbarVisible = false;
 		int propertiesWidthSum = 0;
-		std::vector<int> propertyWidths = get_property_order();
+		const std::vector<int>& propertyWidths = get_property_order();
 
-		for(int& i : propertyWidths)
+		for(int i : propertyWidths)
 		{
 			propertiesWidthSum += get_property_header_width(i);
 		}
 
-		if(propertiesWidthSum > w() || m_hscrollbar.value() != 0)
+		int contentWidth = propertiesWidthSum + m_margin;
+		int contentHeight = m_items.empty() ? 0 : (m_itemsBBoxY - m_headersHeight) + (2 * m_margin);
+		if (contentHeight < 0) contentHeight = 0;
+
+		bool hscrollbarVisible = false;
+		bool vscrollbarVisible = false;
+		for (int pass = 0; pass < 3; pass++)
+		{
+			int availableWidth = w() - (vscrollbarVisible ? scrollSize : 0);
+			bool newH = contentWidth > availableWidth;
+			int availableHeight = h() - m_headersHeight - (newH ? scrollSize : 0);
+			bool newV = contentHeight > availableHeight;
+
+			hscrollbarVisible = newH;
+			vscrollbarVisible = newV;
+		}
+
+		if (hscrollbarVisible)
 		{
 			m_hscrollbar.show();
-			m_hscrollbar.resize(x() + Fl::box_dx(box()), y() + h() - Fl::scrollbar_size() - Fl::box_dy(box()), w() - Fl::box_dw(box()), Fl::scrollbar_size());
-			hscrollbarVisible = true;
+			m_hscrollbar.resize(x() + Fl::box_dx(box()),
+				y() + h() - scrollSize - Fl::box_dy(box()),
+				w() - Fl::box_dw(box()) - (vscrollbarVisible ? scrollSize : 0),
+				scrollSize);
+			int windowWidth = w() - (vscrollbarVisible ? scrollSize : 0);
+			setScroll(m_hscrollbar, (int)m_hscrollbar.value(), windowWidth, contentWidth);
 		}
 		else
 		{
 			m_hscrollbar.hide();
-			hscrollbarVisible = false;
+			m_hscrollbar.value(0);
 		}
 
-		if (m_itemsBBoxY > h() - m_headersHeight + m_vscrollbar.value() || m_vscrollbar.value() != 0)
+		if (vscrollbarVisible)
 		{
+			int windowHeight = h() - m_headersHeight - (hscrollbarVisible ? scrollSize : 0);
 			m_vscrollbar.show();
-			m_vscrollbar.resize(x() + w() - Fl::scrollbar_size() - Fl::box_dx(box()), y() + Fl::box_dy(box()) + m_headersHeight, Fl::scrollbar_size(), h() - Fl::box_dh(box()) - m_headersHeight - (hscrollbarVisible ? Fl::scrollbar_size() : 0));
-			m_vscrollbar.value(m_vscrollbar.value(), h() - m_headersHeight - (hscrollbarVisible ? Fl::scrollbar_size() : 0), 0, 2 * m_margin + m_itemsBBoxY - m_headersHeight);
-			
-			if(hscrollbarVisible)
-			{
-				m_hscrollbar.size(Fl::box_dx(box()) * -2 + w() - Fl::scrollbar_size(), Fl::scrollbar_size());
-				m_hscrollbar.value(m_hscrollbar.value(), + w() - (m_vscrollbar.visible() ? Fl::scrollbar_size() : 0), 0, propertiesWidthSum);
-			}
+			m_vscrollbar.resize(x() + w() - scrollSize - Fl::box_dx(box()),
+				y() + Fl::box_dy(box()) + m_headersHeight,
+				scrollSize,
+				h() - Fl::box_dh(box()) - m_headersHeight - (hscrollbarVisible ? scrollSize : 0));
+			setScroll(m_vscrollbar, (int)m_vscrollbar.value(), windowHeight, contentHeight);
 		}
 		else
+		{
 			m_vscrollbar.hide();
+			m_vscrollbar.value(0);
+		}
 	}
 	else
 	{
 		m_hscrollbar.hide();
-		if (m_itemsBBoxY > h() + m_vscrollbar.value() || m_vscrollbar.value() != 0)
+		m_hscrollbar.value(0);
+
+		int totalHeight = m_itemsBBoxY + (2 * m_margin);
+		if (totalHeight > h())
 		{
 			m_vscrollbar.show();
-			m_vscrollbar.resize(x() + w() - Fl::scrollbar_size() - Fl::box_dx(box()), y() + Fl::box_dy(box()), Fl::scrollbar_size(), h() - Fl::box_dh(box()));
-			m_vscrollbar.value(m_vscrollbar.value(), h(), 0, m_itemsBBoxY + Fl::box_dh(box()));
+			m_vscrollbar.resize(x() + w() - scrollSize - Fl::box_dx(box()), y() + Fl::box_dy(box()), scrollSize, h() - Fl::box_dh(box()));
+			setScroll(m_vscrollbar, (int)m_vscrollbar.value(), h(), totalHeight);
 		}
 		else
+		{
 			m_vscrollbar.hide();
+			m_vscrollbar.value(0);
+		}
 	}
 }
 
 void Fle_Listview::recalc_item_column_width()
 {
-	int W;
+	int W = 0;
 	switch (get_display_mode())
 	{
 	default:
@@ -388,6 +456,7 @@ void Fle_Listview::recalc_item_column_width()
 		break;
 	case FLE_LISTVIEW_DISPLAY_SMALL_ICONS:
 	case FLE_LISTVIEW_DISPLAY_LIST:
+		m_columnWidth = 0;
 		for (int i = 0; i < m_items.size(); i++)
 		{
 			Fle_Listview_Item* item = m_items[i];
@@ -409,7 +478,7 @@ bool Fle_Listview::is_item_visible(int index)
 	if(item == nullptr) return false;
 
     if(m_displayMode == FLE_LISTVIEW_DISPLAY_ICONS || m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS ||
-	   m_displayMode == FLE_LISTVIEW_DISPLAY_SMALL_ICONS)
+	   m_displayMode == FLE_LISTVIEW_DISPLAY_SMALL_ICONS || m_displayMode == FLE_LISTVIEW_DISPLAY_TOOLBOX)
 	{
 		return intersect_y(item->y(), item->y() + item->h(), y(), y() + h());
 	}
@@ -421,15 +490,41 @@ bool Fle_Listview::is_item_visible(int index)
 
 void Fle_Listview::set_focused(Fle_Listview_Item* item, bool focused)
 {
-	set_focused(std::distance(m_items.begin(), std::find(m_items.begin(), m_items.end(), item)));
+	if (!item) return;
+
+	std::vector<Fle_Listview_Item*>::iterator it = std::find(m_items.begin(), m_items.end(), item);
+	if (it == m_items.end()) return;
+
+	int index = (int)std::distance(m_items.begin(), it);
+
+	if (focused)
+	{
+		set_focused(index);
+	}
+	else if (index == m_focusedItem)
+	{
+		set_focused(-1);
+	}
+	else
+	{
+		item->set_focus(false);
+		listview_redraw();
+	}
 }
 
 void Fle_Listview::set_focused(int item)
 {
-	// Check for bounds and if already focused
-	if (item == m_focusedItem || item > m_items.size() - 1) return;
+	if (item < -1 || item >= (int)m_items.size()) return;
+
+	if (item == m_focusedItem)
+	{
+		if (item >= 0) ensure_item_visible(m_items[item]);
+		return;
+	}
+
 	// Unfocus current
-	if (m_focusedItem != -1) m_items[m_focusedItem]->set_focus(false);
+	if (m_focusedItem >= 0 && m_focusedItem < (int)m_items.size())
+		m_items[m_focusedItem]->set_focus(false);
 
 	// Focus selected
 	m_focusedItem = item;
@@ -448,39 +543,48 @@ void Fle_Listview::set_focused(int item)
 
 void Fle_Listview::handle_user_selection(Fle_Listview_Item* item, bool selected, bool scrollTo, bool keepSelected)
 {
+	if (!item) return;
+
+	std::vector<Fle_Listview_Item*>::iterator itemIt = std::find(m_items.begin(), m_items.end(), item);
+	if (itemIt == m_items.end()) return;
+
 	bool ctrl = Fl::event_ctrl();
 	bool shift = Fl::event_shift();
-	int index = std::distance(m_items.begin(), std::find(m_items.begin(), m_items.end(), item));
+	int index = (int)std::distance(m_items.begin(), itemIt);
 
 	if (!keepSelected && (single_selection() || (!ctrl && !shift)))
 	{
 		deselect_all(selected ? index : -1);
 	}
 
-	if(shift && m_lastSelectedItem == -1) m_lastSelectedItem = 0;
+	if(shift && (m_lastSelectedItem < 0 || m_lastSelectedItem >= (int)m_items.size()))
+		m_lastSelectedItem = index;
 
 	if (shift && !single_selection())
 	{
+		int rangeMin = std::min(m_lastSelectedItem, index);
+		int rangeMax = std::max(m_lastSelectedItem, index);
+
 		for (std::vector<int>::iterator it = m_selected.begin(); it != m_selected.end();)
 		{
-			if (*it >= std::min(m_lastSelectedItem, index + 1) && *it <= std::max(m_lastSelectedItem, index))
+			if (*it >= rangeMin && *it <= rangeMax)
 			{
 				// Keep this selected
 				it++;
 				continue;
 			}
 
-			Fle_Listview_Item* item = get_item(*it);
-			item->set_selected(false);
+			Fle_Listview_Item* selectedItem = get_item(*it);
+			selectedItem->set_selected(false);
 
 			if (when() & FL_WHEN_CHANGED)
-				do_callback_for_item(item, FLE_LISTVIEW_REASON_DESELECTED);
+				do_callback_for_item(selectedItem, FLE_LISTVIEW_REASON_DESELECTED);
 
 			it = m_selected.erase(it);
 			if(it == m_selected.end()) break;
 		}
 		// "Bridge" from the last selected to currently selected
-		for (int i = std::min(m_lastSelectedItem, index); i <= std::max(m_lastSelectedItem, index); i++)
+		for (int i = rangeMin; i <= rangeMax; i++)
 		{
 			select_item(i, true);
 		}
@@ -505,7 +609,18 @@ void Fle_Listview::set_details_mode(int mode)
 	m_state &= ~FLE_LISTVIEW_DETAILS_LINES;
 	m_state &= ~FLE_LISTVIEW_DETAILS_HIGHLIGHT;
 
-	m_state |= mode;
+	int detailsMode = 0;
+	if (mode == 0)
+		detailsMode = FLE_LISTVIEW_DETAILS_NONE;
+	else if (mode == 1)
+		detailsMode = FLE_LISTVIEW_DETAILS_LINES;
+	else if (mode == 2)
+		detailsMode = FLE_LISTVIEW_DETAILS_HIGHLIGHT;
+	else
+		detailsMode = mode & (FLE_LISTVIEW_DETAILS_NONE | FLE_LISTVIEW_DETAILS_LINES | FLE_LISTVIEW_DETAILS_HIGHLIGHT);
+
+	if (detailsMode == 0) detailsMode = FLE_LISTVIEW_DETAILS_HIGHLIGHT;
+	m_state |= detailsMode;
 
 	if (oldState != m_state) listview_redraw();
 }
@@ -518,6 +633,7 @@ int Fle_Listview::get_details_mode() const
 void Fle_Listview::set_headers_color(Fl_Color c)
 {
 	m_headersColor = c;
+	listview_redraw();
 }
 
 void Fle_Listview::single_selection(bool s)
@@ -533,11 +649,13 @@ void Fle_Listview::single_selection(bool s)
 void Fle_Listview::add_property_name(std::string name)
 {
 	m_propertyDisplayNames.push_back(std::move(name));
+	listview_redraw();
 }
 
 void Fle_Listview::set_property_order(std::vector<int> order)
 {
 	m_propertyOrder = std::move(order);
+	m_state |= FLE_LISTVIEW_NEEDS_ARRANGING;
 
 	listview_redraw();
 }
@@ -549,12 +667,15 @@ const std::vector<int>& Fle_Listview::get_property_order() const
 
 void Fle_Listview::set_property_widths(std::vector<int> widths)
 {
-	m_propertyHeaderMinWidths = widths;
+	m_propertyHeaderMinWidths.assign(widths.size(), 0);
 	m_propertyHeaderWidths = std::move(widths);
+	m_state |= FLE_LISTVIEW_NEEDS_ARRANGING;
+	listview_redraw();
 }
 
 int Fle_Listview::get_property_header_width(int property) const
 {
+	if (property < 0 || property >= (int)m_propertyHeaderWidths.size()) return 0;
 	return m_propertyHeaderWidths[property];
 }
 
@@ -562,8 +683,7 @@ void Fle_Listview::set_margin(int m)
 {
 	m_margin = m;
 
-	update_scrollbars();
-	listview_redraw();
+	arrange_items();
 }
 
 int Fle_Listview::get_margin() const
@@ -625,11 +745,11 @@ void Fle_Listview::sort_items(bool ascending, int property)
 
 	std::sort(m_items.begin(), m_items.end(), [property, ascending](Fle_Listview_Item* a, Fle_Listview_Item* b) { return ascending ? b->is_greater(a, property) : a->is_greater(b, property); });
 
-	arrange_items();
-
 	m_state |= ascending ? FLE_LISTVIEW_SORTED_ASCENDING : FLE_LISTVIEW_SORTED_DESCENDING;
 	m_state &= ascending ? ~FLE_LISTVIEW_SORTED_DESCENDING : ~FLE_LISTVIEW_SORTED_ASCENDING;
 	m_sortedByProperty = property;
+
+	arrange_items();
 }
 
 int Fle_Listview::get_sort_direction() const
@@ -676,6 +796,7 @@ void Fle_Listview::draw()
 		fl_font(labelfont(), labelsize());
 		int horScroll = m_hscrollbar.value();
 
+		fl_push_clip(x(), y(), w(), m_headersHeight);
 		for (int i = 0; i < m_propertyOrder.size(); i++)
 		{
 			int prop = m_propertyOrder[i];
@@ -688,12 +809,15 @@ void Fle_Listview::draw()
 				if(m_hscrollbar.visible())
 					W += m_hscrollbar.value();
 			}
-			else if(i == 0)
-				W += m_margin;
 
-			fl_draw_box(m_clickedOnPropertyHeader == prop ? FL_DOWN_BOX : FL_UP_BOX, x() + prevWidth - horScroll, y(), W, m_headersHeight, m_headersColor);
+			fl_draw_box(m_clickedOnPropertyHeader == prop ? FL_DOWN_BOX : FL_UP_BOX, x() + prevWidth - horScroll, y(), (prevWidth == 0 ? m_margin : 0) + W, m_headersHeight, m_headersColor);
+			if(prevWidth == 0)
+			{
+				prevWidth += m_margin;
+			}
 			fl_color(labelcolor());
-			fl_draw(m_propertyDisplayNames[prop].c_str(), x() + prevWidth + 4 - horScroll, y(), W, m_headersHeight, FL_ALIGN_LEFT);
+			const char* displayName = (prop >= 0 && prop < (int)m_propertyDisplayNames.size()) ? m_propertyDisplayNames[prop].c_str() : "";
+			fl_draw(displayName, x() + prevWidth + 4 - horScroll, y(), W, m_headersHeight, FL_ALIGN_LEFT);
 			
 			if (m_sortedByProperty == prop && W > 20)
 			{
@@ -701,11 +825,8 @@ void Fle_Listview::draw()
 			}
 			
 			prevWidth += propWidth;
-			if(i == 0)
-			{
-				prevWidth += m_margin;
-			}
 		}
+		fl_pop_clip();
 
 		fl_push_clip(x(), y() + m_headersHeight, w(), h() - m_headersHeight);
 	}
@@ -716,6 +837,7 @@ void Fle_Listview::draw()
 
 	
 	// Draw all items
+	fl_font(labelfont(), labelsize());
 	for (int i = 0; i < m_items.size(); i++)
 		if(is_item_visible(i))
 			m_items[i]->draw_item(i);
@@ -735,7 +857,7 @@ void Fle_Listview::draw()
 	}
 
 	// Draw focus rectangle
-	if (Fl::focus() == this && m_focusedItem != -1)
+	if (Fl::focus() == this && m_focusedItem >= 0 && m_focusedItem < (int)m_items.size())
 	{
 		Fle_Listview_Item *item = m_items[m_focusedItem];
 		Fl_Color c = item->is_selected() ? FL_SELECTION_COLOR : color();
@@ -778,6 +900,8 @@ void Fle_Listview::draw()
 
 void Fle_Listview::add_item(Fle_Listview_Item* item)
 {
+	if (!item) return;
+
 	m_items.push_back(item);
 	item->m_listview = this;
 	item->set_display_mode(get_display_mode());
@@ -790,16 +914,23 @@ void Fle_Listview::add_item(Fle_Listview_Item* item)
 
 	if(when() & FL_WHEN_CHANGED) do_callback_for_item(item, FLE_LISTVIEW_REASON_ADDED);
 
-	m_state |= FLE_LISTVIEW_INDICES_INVALIDATED;
-
 	listview_redraw();
 }
 
 void Fle_Listview::insert_item(Fle_Listview_Item* item, int index)
 {
+	if (!item || index < 0 || index > (int)m_items.size()) return;
+
 	m_items.insert(m_items.begin() + index, item);
 	item->m_listview = this;
 	item->set_display_mode(get_display_mode());
+
+	for(int& selected : m_selected)
+	{
+		if (selected >= index) selected++;
+	}
+	if (m_focusedItem >= index) m_focusedItem++;
+	if (m_lastSelectedItem >= index) m_lastSelectedItem++;
 
 	m_state &= ~FLE_LISTVIEW_SORTED_ASCENDING;
 	m_state &= ~FLE_LISTVIEW_SORTED_DESCENDING;
@@ -809,32 +940,58 @@ void Fle_Listview::insert_item(Fle_Listview_Item* item, int index)
 
 	if (when() & FL_WHEN_CHANGED) do_callback_for_item(item, FLE_LISTVIEW_REASON_ADDED);
 
-	m_state |= FLE_LISTVIEW_INDICES_INVALIDATED;
-
 	listview_redraw();
 }
 
 void Fle_Listview::remove_item(Fle_Listview_Item* item)
 {
+	if (!item) return;
+
 	std::vector<Fle_Listview_Item*>::iterator it = std::find(m_items.begin(), m_items.end(), item);
-	if (it == std::prev(m_items.end()) && m_focusedItem == m_items.size() - 1)
+	if (it == m_items.end()) return;
+
+	int index = (int)std::distance(m_items.begin(), it);
+
+	if (m_focusedItem == index)
 	{
 		set_focused(-1);
 	}
+	else if (m_focusedItem > index)
+	{
+		m_focusedItem--;
+	}
+
+	for(std::vector<int>::iterator sit = m_selected.begin(); sit != m_selected.end();)
+	{
+		if (*sit == index)
+		{
+			sit = m_selected.erase(sit);
+		}
+		else
+		{
+			if (*sit > index) (*sit)--;
+			sit++;
+		}
+	}
+
+	if (m_lastSelectedItem == index) m_lastSelectedItem = -1;
+	else if (m_lastSelectedItem > index) m_lastSelectedItem--;
+	if (m_lastAtItem == item) m_lastAtItem = nullptr;
+
+	item->set_selected(false);
+	item->set_focus(false);
 	m_items.erase(it);
 
 	m_state |= FLE_LISTVIEW_NEEDS_ARRANGING;
 
 	if (when() & FL_WHEN_CHANGED) do_callback_for_item(item, FLE_LISTVIEW_REASON_REMOVED);
 
-	m_state |= FLE_LISTVIEW_INDICES_INVALIDATED;
-
 	listview_redraw();
 }
 
 void Fle_Listview::remove_item(int index)
 {
-	if(index > m_items.size() - 1) return;
+	if (index < 0 || index >= (int)m_items.size()) return;
 
 	Fle_Listview_Item* item = get_item(index);
 	remove_item(item);
@@ -849,9 +1006,10 @@ void Fle_Listview::remove_selected()
 	deselect_all();
 	std::sort(selected.begin(), selected.end(), [](int a, int b) { return a > b; });
 	set_focused(-1);
-	for (int i = 0; i < selected.size(); i++)
+	for (int i = 0; i < (int)selected.size(); i++)
 	{
-		remove_item(selected[i]);
+		if (selected[i] >= 0 && selected[i] < (int)m_items.size())
+			remove_item(selected[i]);
 	}
 	set_redraw(true);
 	listview_redraw();
@@ -864,12 +1022,21 @@ void Fle_Listview::clear_items()
 	{
 		delete item;
 	}
-	m_state |= FLE_LISTVIEW_INDICES_INVALIDATED;
+	m_state &= ~FLE_LISTVIEW_INDICES_INVALIDATED;
+	m_state &= ~FLE_LISTVIEW_NEEDS_ARRANGING;
 	m_items.clear();
 	m_selected.clear();
+	m_itemsBBoxX = 0;
+	m_itemsBBoxY = 0;
 	m_vscrollbar.value(0);
 	m_hscrollbar.value(0);
+	m_vscrollbar.hide();
+	m_hscrollbar.hide();
 	m_focusedItem = -1;
+	m_lastSelectedItem = -1;
+	m_clickedOnPropertyHeader = -1;
+	m_lastAtItem = nullptr;
+	m_callbackItem = nullptr;
 	set_redraw(true);
 	listview_redraw();
 }
@@ -877,49 +1044,54 @@ void Fle_Listview::clear_items()
 void Fle_Listview::deselect_all(int otherThan)
 {
 	if(m_selected.size() == 0) return;
+	bool oldRedraw = (m_state & FLE_LISTVIEW_REDRAW) != 0;
 	set_redraw(false);
-	bool otherThanSelected = false;
 	for(std::vector<int>::iterator it = m_selected.begin(); it != m_selected.end();)
 	{
-		Fle_Listview_Item* item = get_item(*it);
 		if (*it == otherThan) 
 		{
-			otherThanSelected = item->is_selected();
 			it++;
 			continue;
 		}
 
+		int index = *it;
 		it = m_selected.erase(it);
 
+		if (index < 0 || index >= (int)m_items.size()) continue;
+
+		Fle_Listview_Item* item = get_item(index);
 		item->set_selected(false);
 		if (when() & FL_WHEN_CHANGED)
 		{
 			do_callback_for_item(item, FLE_LISTVIEW_REASON_DESELECTED);
 		}
 	}
-	set_redraw(true);
+	set_redraw(oldRedraw);
 
 	listview_redraw();
 }
 
 void Fle_Listview::invert_selection()
 {
+	bool oldRedraw = (m_state & FLE_LISTVIEW_REDRAW) != 0;
 	set_redraw(false);
-	for (int i = 0; i < m_items.size(); i++)
+	for (int i = 0; i < (int)m_items.size(); i++)
 	{
 		select_item(i, !m_items[i]->is_selected());
 	}
-	set_redraw(true);
+	set_redraw(oldRedraw);
 	listview_redraw();
 }
 
 void Fle_Listview::select_item(int index, bool selected)
 {
-	if(index > m_items.size() - 1) return;
+	if (index < 0 || index >= (int)m_items.size()) return;
 	Fle_Listview_Item* item = get_item(index);
 
-	if (!selected && item->is_selected())
+	if (!selected)
 	{
+		if (!item->is_selected()) return;
+
 		m_selected.erase(std::find(m_selected.begin(), m_selected.end(), index));
 		item->set_selected(false);
 		if(when() & FL_WHEN_CHANGED)
@@ -933,7 +1105,7 @@ void Fle_Listview::select_item(int index, bool selected)
 	bool wasSelected = item->is_selected();
 	item->set_selected(true);
 
-	if (!wasSelected)
+	if (std::find(m_selected.begin(), m_selected.end(), index) == m_selected.end())
 	{
 		m_selected.push_back(index);
 	}
@@ -954,7 +1126,12 @@ void Fle_Listview::select_item(int index, bool selected)
 
 void Fle_Listview::select_item(Fle_Listview_Item* item, bool selected)
 {
-	select_item(std::distance(m_items.begin(), std::find(m_items.begin(), m_items.end(), item)), selected);
+	if (!item) return;
+
+	std::vector<Fle_Listview_Item*>::iterator it = std::find(m_items.begin(), m_items.end(), item);
+	if (it == m_items.end()) return;
+
+	select_item((int)std::distance(m_items.begin(), it), selected);
 }
 
 int Fle_Listview::get_item_count() const
@@ -1021,6 +1198,9 @@ void Fle_Listview::set_display_mode(Fle_Listview_Display_Mode mode)
 	if (mode == m_displayMode) return;
 
 	m_displayMode = mode;
+	m_clickedOnPropertyHeader = -1;
+	m_resizingHeaderProperty = -2;
+	m_itemDrag = false;
 
 	m_vscrollbar.value(0);
 	m_hscrollbar.value(0);
@@ -1035,11 +1215,14 @@ void Fle_Listview::set_display_mode(Fle_Listview_Display_Mode mode)
 
 void Fle_Listview::ensure_item_visible(int item)
 {
+	if (item < 0 || item >= (int)m_items.size()) return;
 	ensure_item_visible(get_item(item));
 }
 
 void Fle_Listview::ensure_item_visible(Fle_Listview_Item* item)
 {
+	if (!item) return;
+
 	int scrollX = m_hscrollbar.value();
 	int scrollY = m_vscrollbar.value();
 
@@ -1047,27 +1230,32 @@ void Fle_Listview::ensure_item_visible(Fle_Listview_Item* item)
 
 	if (mode == FLE_LISTVIEW_DISPLAY_LIST)
 	{
-		if (item->x() < x() || item->w() > w())
+		int left = x() + m_margin;
+		int right = x() + w() - m_margin;
+		if (item->x() < left)
 		{
-			m_hscrollbar.value(scrollX - (x() - item->x() + m_margin));
+			m_hscrollbar.value(scrollX + item->x() - left);
 		}
-		else if(item->x() + item->w() > x() + w())
+		else if(item->x() + item->w() > right)
 		{
-			m_hscrollbar.value(scrollX - (x() + w() - item->x() - item->w() + m_margin));
+			m_hscrollbar.value(scrollX + item->x() + item->w() - right);
 		}
 	}
 	else
 	{
-		if (item->y() < y() + (mode == FLE_LISTVIEW_DISPLAY_DETAILS ? m_headersHeight : 0) || item->h() > h())
+		int top = y() + (mode == FLE_LISTVIEW_DISPLAY_DETAILS ? m_headersHeight : 0);
+		int bottom = y() + h() - ((mode == FLE_LISTVIEW_DISPLAY_DETAILS && m_hscrollbar.visible()) ? Fl::scrollbar_size() : 0);
+		if (item->y() < top)
 		{
-			m_vscrollbar.value(scrollY - (y() + (mode == FLE_LISTVIEW_DISPLAY_DETAILS ? m_headersHeight : 0) - item->y()));
+			m_vscrollbar.value(scrollY + item->y() - top);
 		}
-		else if (item->y() + item->h() > y() + h())
+		else if (item->y() + item->h() > bottom)
 		{
-			m_vscrollbar.value(scrollY - (y() + h() - item->y() - item->h()));
+			m_vscrollbar.value(scrollY + item->y() + item->h() - bottom);
 		}
 	}
 
+	update_scrollbars();
 	listview_redraw();
 }
 
@@ -1084,36 +1272,37 @@ void Fle_Listview::set_redraw(bool redraw)
 
 int Fle_Listview::handle(int e)
 {
-	if (e == FL_ENTER || e == FL_LEAVE) return 1;
+	if (e == FL_ENTER) return 1;
+	if (e == FL_LEAVE)
+	{
+		m_lastAtItem = nullptr;
+		Fl_Tooltip::enter(nullptr);
+		return 1;
+	}
 
 	int ret = Fl_Group::handle(e);
 
 	if(ret != 0) return ret;
 
-	static int dragX, dragY;
-	static int resizingHeaderProperty = -2;
-	static int lastGridX, lastGridY;
-	static bool itemDrag = false;
-	static Fle_Listview_Item* lastAtItem = nullptr;
-	Fle_Listview_Item* atItem = nullptr;
-
 	int ex = Fl::event_x();
 	int ey = Fl::event_y();
 	int gridX, gridY;
-	
-	if(item_tooltips() && lastAtItem != atItem)
+
+	Fle_Listview_Item* atItem = get_item_at(ex, ey);
+
+	if (item_tooltips() && m_lastAtItem != atItem)
 	{
-		atItem = get_item_at(ex, ey);
+		m_lastAtItem = atItem;
 		Fl_Tooltip::enter(nullptr);
 		if(atItem)
 		{
 			copy_tooltip(atItem->get_tooltip().c_str());
+			Fl_Tooltip::enter(this);
 		}
 		else
 		{
 			copy_tooltip("");
 		}
-		Fl_Tooltip::enter(this);
 	}
 
 	if (dnd())
@@ -1132,30 +1321,43 @@ int Fle_Listview::handle(int e)
 	}
 	if (e == FL_PUSH)
 	{
-		atItem = get_item_at(ex, ey);
+		bool inHeader = m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS &&
+			ex > x() && ex < x() + w() && ey > y() && ey <= y() + m_headersHeight;
+
 		if(Fl::focus() != this)
 		{
 			Fl::focus(this);
 		}
-		if (atItem)
+
+		m_itemDrag = false;
+		if (!inHeader)
 		{
-			if (dnd() && atItem->is_inside_drag_area(ex, ey) && atItem->is_selected() && !Fl::event_ctrl())
+			if (atItem)
 			{
-				itemDrag = true;
+				if (dnd() && atItem->is_inside_drag_area(ex, ey) && atItem->is_selected() && !Fl::event_ctrl())
+				{
+					m_itemDrag = true;
+				}
+				bool selected = true;
+				if (atItem->is_selected() && Fl::event_ctrl()) selected = false;
+				handle_user_selection(atItem, selected, true, m_itemDrag);
 			}
-			bool selected = true;
-			if (atItem->is_selected() && Fl::event_ctrl()) selected = false;
-			handle_user_selection(atItem, selected, true, itemDrag);
+			else if (m_displayMode != FLE_LISTVIEW_DISPLAY_TOOLBOX && !Fl::event_ctrl()) // Always keep one tool selected
+			{
+				// Clear selection
+				deselect_all();
+			}
 		}
-		else if (ret != 1 && m_displayMode != FLE_LISTVIEW_DISPLAY_TOOLBOX && !Fl::event_ctrl()) // Always keep one tool selected
+
+		if (m_clickedOnPropertyHeader != -1)
 		{
-			// Clear selection
-			deselect_all();
+			m_clickedOnPropertyHeader = -1;
+			listview_redraw();
 		}
 
 		// Resize header bars by dragging
-		resizingHeaderProperty = -2;
-		if (m_displayMode == FLE_LISTVIEW_DISPLAY_DETAILS && ex > x() && ex < x() + w() && ey > y() && ey <= y() + m_headersHeight)
+		m_resizingHeaderProperty = -2;
+		if (inHeader)
 		{
 			int prevWidth = m_margin;
 			int hscrollval = m_hscrollbar.visible() ? m_hscrollbar.value() : 0;
@@ -1167,11 +1369,19 @@ int Fle_Listview::handle(int e)
 
 				if (i != m_propertyOrder.size() - 1 && Fl::event_inside(x() + prevWidth + propWidth - 4 - hscrollval, y(), 6, m_headersHeight))
 				{
-					resizingHeaderProperty = prop;
+					m_resizingHeaderProperty = prop;
 					window()->cursor(FL_CURSOR_WE);
 					break;
 				}
-				else if(Fl::event_inside(x() + prevWidth, y(), propWidth, m_headersHeight))
+
+				int hitWidth = propWidth;
+				if (i == m_propertyOrder.size() - 1)
+				{
+					hitWidth = w() - prevWidth + hscrollval;
+					if (hitWidth < 0) hitWidth = 0;
+				}
+
+				if(Fl::event_inside(x() + prevWidth - hscrollval, y(), hitWidth, m_headersHeight))
 				{
 					m_clickedOnPropertyHeader = prop;
 					listview_redraw();
@@ -1183,8 +1393,10 @@ int Fle_Listview::handle(int e)
 		}
 
 		// Selection box
-		dragX = ex;
-		dragY = ey;
+		m_dragX = ex;
+		m_dragY = ey;
+		m_lastGridX = -1;
+		m_lastGridY = -1;
 
 		get_grid_xy_at(ex, ey, gridX, gridY);
 
@@ -1194,17 +1406,19 @@ int Fle_Listview::handle(int e)
 	{
 		if (get_display_mode() == FLE_LISTVIEW_DISPLAY_LIST && m_hscrollbar.visible())
 		{
+			int maxScroll = std::max(0, m_itemsBBoxX + (2 * m_margin) - w());
 			int scrollTo = m_hscrollbar.value() + Fl::event_dy() * 10;
 			if(scrollTo < 0) scrollTo = 0;
-			if(scrollTo > m_itemsBBoxX - w() + (2 * m_margin)) scrollTo = m_itemsBBoxX - w() + (2 * m_margin);
+			if(scrollTo > maxScroll) scrollTo = maxScroll;
 
 			m_hscrollbar.value(scrollTo);
 		}
 		else if(m_vscrollbar.visible())
 		{
+			int maxScroll = std::max(0, m_itemsBBoxY + (2 * m_margin) - h());
 			int scrollTo = m_vscrollbar.value() + Fl::event_dy() * 5;
 			if(scrollTo < 0) scrollTo = 0;
-			if(scrollTo > m_itemsBBoxY - h() + (2 * m_margin)) scrollTo = m_itemsBBoxY - h() + (2 * m_margin);
+			if(scrollTo > maxScroll) scrollTo = maxScroll;
 
 			m_vscrollbar.value(scrollTo);
 		}
@@ -1216,15 +1430,16 @@ int Fle_Listview::handle(int e)
 		int scrollTo = 0;
 		get_grid_xy_at(ex, ey, gridX, gridY);
 
-		if(get_display_mode() != FLE_LISTVIEW_DISPLAY_DETAILS)
+		if(get_display_mode() == FLE_LISTVIEW_DISPLAY_LIST && m_hscrollbar.visible())
 		{
+			int maxScroll = std::max(0, m_itemsBBoxX + (2 * m_margin) - w());
 			if (ex > x() + w())
 			{
 				scrollTo = m_hscrollbar.value() + 3;
-				if (scrollTo <= m_itemsBBoxX - w())
+				if (scrollTo <= maxScroll)
 				{
 					m_hscrollbar.value(scrollTo);
-					dragX -= 3;
+					m_dragX -= 3;
 					update_scrollbars();
 					listview_redraw();
 				}
@@ -1235,21 +1450,24 @@ int Fle_Listview::handle(int e)
 				if (scrollTo >= 0)
 				{
 					m_hscrollbar.value(scrollTo);
-					dragX += 3;
+					m_dragX += 3;
 					update_scrollbars();
 					listview_redraw();
 				}
 			}
 		}
-		else if(resizingHeaderProperty != -2)
+		else if(m_resizingHeaderProperty != -2)
 		{
 			// Resize property header
-			int diff = dragX - ex;
-			if(diff != 0 && m_propertyHeaderWidths[resizingHeaderProperty] - diff >= m_propertyHeaderMinWidths[resizingHeaderProperty])
+			int diff = m_dragX - ex;
+			int prop = m_resizingHeaderProperty;
+			bool validProp = prop >= 0 && prop < (int)m_propertyHeaderWidths.size() &&
+				prop < (int)m_propertyHeaderMinWidths.size();
+			if(validProp && diff != 0 && m_propertyHeaderWidths[prop] - diff >= m_propertyHeaderMinWidths[prop])
 			{
-				m_propertyHeaderWidths[resizingHeaderProperty] -= diff;
-				dragX = ex;
-				dragY = ey;
+				m_propertyHeaderWidths[prop] -= diff;
+				m_dragX = ex;
+				m_dragY = ey;
 				recalc_item_column_width();
 				update_scrollbars();
 				listview_redraw();
@@ -1257,13 +1475,14 @@ int Fle_Listview::handle(int e)
 			}
 		}
 
+		int maxScrollY = std::max(0, m_itemsBBoxY + (2 * m_margin) - h());
 		if (ey > y() + h())
 		{
 			scrollTo = m_vscrollbar.value() + 3;
-			if (scrollTo <= m_itemsBBoxY -h())
+			if (scrollTo <= maxScrollY)
 			{
 				m_vscrollbar.value(scrollTo);
-				dragY -= 3;
+				m_dragY -= 3;
 				update_scrollbars();
 				listview_redraw();
 			}
@@ -1274,17 +1493,19 @@ int Fle_Listview::handle(int e)
 			if (scrollTo >= 0)
 			{
 				m_vscrollbar.value(scrollTo);
-				dragY += 3;
+				m_dragY += 3;
 				update_scrollbars();
 				listview_redraw();
 			}
 		}
 
-		if (resizingHeaderProperty == -2 && !single_selection() && (std::abs(dragX - ex) >= 6 || std::abs(dragY - ey) >= 6))
+		if (m_resizingHeaderProperty == -2 &&
+			(std::abs(m_dragX - ex) >= 6 || std::abs(m_dragY - ey) >= 6) &&
+			(m_itemDrag || !single_selection()))
 		{
-			if(gridX != lastGridX || gridY != lastGridY)
+			if(gridX != m_lastGridX || gridY != m_lastGridY)
 			{
-				if (itemDrag)
+				if (m_itemDrag)
 				{
 					// Start drag of selected items
 					if (when() & FL_WHEN_CHANGED)
@@ -1297,16 +1518,16 @@ int Fle_Listview::handle(int e)
 				}
 				else
 				{
-					drag_select(dragX, dragY, ex, ey);
+					drag_select(m_dragX, m_dragY, ex, ey);
 					window()->make_current();
 					listview_redraw();
-					lastGridX = gridX;
-					lastGridY = gridY;
+					m_lastGridX = gridX;
+					m_lastGridY = gridY;
 				}
 			}
 
 			window()->make_current();
-			fl_overlay_rect(dragX, dragY, ex - dragX, ey - dragY);
+			fl_overlay_rect(m_dragX, m_dragY, ex - m_dragX, ey - m_dragY);
 
 			return 1;
 		}
@@ -1316,23 +1537,23 @@ int Fle_Listview::handle(int e)
 		window()->make_current();
 		fl_overlay_clear();
 
-		if (itemDrag)
+		if (m_itemDrag)
 		{
 			deselect_all(m_lastSelectedItem);
 		}
-		itemDrag = false;
+		m_itemDrag = false;
+
+		if (m_clickedOnPropertyHeader != -1)
+		{
+			m_clickedOnPropertyHeader = -1;
+			listview_redraw();
+		}
 
 		// Check for clicks on headers
-		if (resizingHeaderProperty == -2 && get_display_mode() == FLE_LISTVIEW_DISPLAY_DETAILS)
+		if (m_resizingHeaderProperty == -2 && get_display_mode() == FLE_LISTVIEW_DISPLAY_DETAILS)
 		{
 			if (ex > x() && ex < x() + w() && ey > y() && ey <= y() + m_headersHeight)
 			{
-				if(m_clickedOnPropertyHeader != -1)
-				{
-					m_clickedOnPropertyHeader = -1;
-					listview_redraw();
-				}
-
 				int prevWidth = m_margin;
 				int hscroll = 0;
 				if(m_hscrollbar.visible())
@@ -1341,11 +1562,12 @@ int Fle_Listview::handle(int e)
 				for (int i = 0; i < m_propertyOrder.size(); i++)
 				{
 					int prop = m_propertyOrder[i];
-					int propWidth = m_propertyHeaderWidths[prop];
+					int propWidth = get_property_header_width(prop);
 
 					if(i == m_propertyOrder.size() - 1)
 					{
-						propWidth = w() - prevWidth;
+						propWidth = w() - prevWidth + hscroll;
+						if (propWidth < 0) propWidth = 0;
 					}
 
 					if (Fl::event_inside(x() + prevWidth - hscroll, y(), propWidth, m_headersHeight))
@@ -1360,22 +1582,14 @@ int Fle_Listview::handle(int e)
 						return 1;
 					}
 
-					prevWidth += propWidth;
+					prevWidth += get_property_header_width(prop);
 				}
-				// Clicked on the name, not any other added properties
-				if (m_sortedByProperty == -1)
-				{
-					sort_items(m_state & FLE_LISTVIEW_SORTED_DESCENDING, -1);
-				}
-				else
-					sort_items(true, -1);
-				return 1;
 			}
 		}
-		if (resizingHeaderProperty != -2)
+		if (m_resizingHeaderProperty != -2)
 		{
 			window()->cursor(FL_CURSOR_DEFAULT);
-			resizingHeaderProperty = -2;
+			m_resizingHeaderProperty = -2;
 
 			return 1;
 		}
@@ -1405,28 +1619,31 @@ int Fle_Listview::handle(int e)
 			return 1;
 			break;
 		case ' ':
-			if(m_focusedItem != -1)
+			if(m_focusedItem >= 0 && m_focusedItem < (int)m_items.size())
+			{
 				handle_user_selection(m_items[m_focusedItem], true, true, false);
+				return 1;
+			}
 			break;
 		case 'a':
 			if (Fl::event_ctrl() && !single_selection())
 			{
-				for (int i = 0; i < m_items.size(); i++)
+				for (int i = 0; i < (int)m_items.size(); i++)
 				{
 					select_item(i, true);
 				}
+				return 1;
 			}
 			break;
 		case 'i':
 			if (Fl::event_ctrl() && !single_selection())
 			{
 				invert_selection();
+				return 1;
 			}
 			break;
 		}
 	}
-
-	lastAtItem = atItem;
 
 	return ret;
 }

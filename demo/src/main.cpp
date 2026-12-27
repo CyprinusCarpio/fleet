@@ -331,8 +331,8 @@ protected:
     bool is_greater(Fle_Listview_Item* other, int property) override
     {
         Test_Listview_Item* o = (Test_Listview_Item*)other;
-        if (property == 0) return m_sizeKB > o->m_sizeKB;
-        if (property == 1) return m_owner > o->m_owner;
+        if (property == 1) return m_sizeKB > o->m_sizeKB;
+        if (property == 2) return m_owner > o->m_owner;
 
         return Fle_Listview_Item::is_greater(other, property);
     }
@@ -441,7 +441,7 @@ int main(int argc, char** argv)
     listview->item_tooltips(true);
 
     listview->set_property_widths({120, 82, 82 });
-    listview->set_property_order({1, 2, 0});
+    listview->set_property_order({0, 1, 2});
     listview->add_property_name("File name");
     listview->add_property_name("Size (KB)");
     listview->add_property_name("Owner");

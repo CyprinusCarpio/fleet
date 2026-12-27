@@ -178,7 +178,7 @@ void Fle_Listview_Item::set_focus(bool focus)
 
 bool Fle_Listview_Item::is_greater(Fle_Listview_Item* other, int property)
 {
-	if (property == -1)
+	if (property == 0)
 	{
 		return m_name > other->get_name();
 	}

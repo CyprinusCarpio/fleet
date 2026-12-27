@@ -162,6 +162,14 @@ class Fle_Listview : public Fl_Group
 
 	Fle_Listview_Item* m_callbackItem; //< Item involved in a callback
 
+	int m_dragX; //< X coordinate where dragging started
+	int m_dragY; //< Y coordinate where dragging started
+	int m_resizingHeaderProperty; //< Property whose header is being resized
+	int m_lastGridX; //< Last grid X used during drag
+	int m_lastGridY; //< Last grid Y used during drag
+	bool m_itemDrag; //< Whether an item is being dragged
+	Fle_Listview_Item* m_lastAtItem; //< Last item under the mouse (for tooltips)
+
 	std::vector<Fle_Listview_Item*> m_items; //< Vector of items
 	std::vector<int> m_selected; //< Vector of selected indices
 	std::vector<std::string> m_propertyDisplayNames; //< Vector of property display names
@@ -170,8 +178,6 @@ class Fle_Listview : public Fl_Group
 	std::vector<int> m_propertyHeaderMinWidths; //< Vector of property header minimum widths
 
 	Fl_Color m_headersColor; //< Color of the header section
-
-	std::string m_nameDisplayText; //< Display text of the name header
 
 	/// Scrollbars callback
 	static void scr_callback(Fl_Widget* w, void* data);
